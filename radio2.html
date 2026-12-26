@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>World Radio</title>
+<style>
+:root{--bg:#e8eef0;--card:#fff;--ink:#12262d;--soft:#4d666e;--line:#c5d3d7;--dial:#0f4c5c;--needle:#e8a317;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#0d1b20;--card:#152a31;--ink:#e8eef0;--soft:#9db4bb;--line:#29434b;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.35 "Avenir Next",-apple-system,sans-serif;padding-bottom:130px}
+header{background:var(--dial);color:#fff;padding:12px;border-bottom:4px solid var(--needle)}
+h1{margin:0 0 8px;font-size:22px}
+input,select,button{font:inherit;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:9px}
+input,select{width:100%;margin-top:6px;-webkit-appearance:none}
+.row{display:flex}.row button{flex:1;margin:8px 6px 0 0}
+button.on{background:var(--needle);color:#12262d}
+ul{list-style:none;margin:0;padding:0}
+li{display:flex;align-items:center;background:var(--card);border-bottom:1px solid var(--line)}
+li.playing{box-shadow:inset 5px 0 var(--needle)}
+.pick{flex:1;min-width:0;text-align:left;border:0;background:none;padding:10px 14px}
+.pick b,.pick span{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.pick span{font-size:13px;color:var(--soft)}
+.fav{border:0;background:none;font-size:24px;color:var(--needle);padding:8px 14px}
+#msg{padding:14px;color:var(--soft);text-align:center}
+footer{position:fixed;left:0;right:0;bottom:0;background:var(--dial);color:#fff;padding:10px 12px;display:flex;align-items:center}
+footer div{flex:1;min-width:0;margin-right:10px}
+#now,#status{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#status{font-size:13px;opacity:.8}
+#toggle{min-width:80px}
+</style>
+</head>
+<body>
+<header>
+  <h1>World Radio 2</h1>
+  <select id="country" aria-label="Country"><option value="">All countries</option></select>
+  <input id="name" type="search" placeholder="Station name" aria-label="Station name">
+  <input id="tag" type="search" placeholder="Style, e.g. jazz, news, rock" aria-label="Style">
+  <div class="row"><button id="search">Search</button><button id="favs">Favorites</button></div>
+</header>
+<ul id="list"></ul>
+<p id="msg"></p>
+<footer>
+  <div><div id="now">No station selected</div><div id="status">Tap a station to play</div></div>
+  <button id="toggle">Play</button>
+</footer>
+<audio id="audio"></audio>
+<script>
+var hosts=['de1','de2','fi1','at1','nl1'].map(function(h){return 'https://'+h+'.api.radio-browser.info/json/'});
+var $=function(id){return document.getElementById(id)};
+var audio=$('audio'),current=null,showingFavs=false,request=0,favs=[];
+try{favs=JSON.parse(localStorage.getItem('favs'))||[]}catch(e){}
+
+function api(path,i){
+  i=i||0;
+  return new Promise(function(resolve,reject){
+    var x=new XMLHttpRequest();
+    function fail(why){
+      if(i+1<hosts.length)api(path,i+1).then(resolve,reject);
+      else reject(new Error(why));
+    }
+    x.open('GET',hosts[i]+path);
+    x.timeout=8000;
+    x.onload=function(){
+      var data;
+      try{data=JSON.parse(x.responseText)}catch(e){return fail('bad reply '+x.status)}
+      if(x.status===200)resolve(data);else fail('server error '+x.status);
+    };
+    x.onerror=function(){fail('connection refused or blocked')};
+    x.ontimeout=function(){fail('timed out')};
+    x.send();
+  });
+}
+function isFav(s){return favs.some(function(f){return f.stationuuid===s.stationuuid})}
+function el(tag,cls,text){var e=document.createElement(tag);e.className=cls||'';e.textContent=text||'';return e}
+
+function show(stations){
+  $('list').innerHTML='';
+  $('msg').textContent=stations.length?'':showingFavs?'No favorites yet. Tap a star to save a station.':'No stations found. Try fewer words.';
+  stations.forEach(function(s){
+    var li=el('li',current&&current.stationuuid===s.stationuuid?'playing':'');
+    var pick=el('button','pick'),star=el('button','fav',isFav(s)?'★':'☆');
+    pick.appendChild(el('b','',s.name.trim()));
+    pick.appendChild(el('span','',[s.country,(s.tags||'').split(',').slice(0,3).join(', ')].filter(Boolean).join(' | ')));
+    pick.onclick=function(){
+      play(s);
+      var old=document.querySelector('li.playing');if(old)old.className='';
+      li.className='playing';
+    };
+    star.setAttribute('aria-label','Favorite');
+    star.onclick=function(){
+      if(isFav(s))favs=favs.filter(function(f){return f.stationuuid!==s.stationuuid});
+      else favs.push(s);
+      try{localStorage.setItem('favs',JSON.stringify(favs))}catch(e){}
+      if(showingFavs)show(favs);else star.textContent=isFav(s)?'★':'☆';
+    };
+    li.appendChild(pick);li.appendChild(star);$('list').appendChild(li);
+  });
+}
+
+function search(){
+  var mine=++request;
+  showingFavs=false;$('favs').className='';
+  $('list').innerHTML='';$('msg').textContent='Loading stations…';
+  var q='stations/search?is_https=true&hidebroken=true&order=clickcount&reverse=true&limit=150'
+    +'&countrycode='+$('country').value
+    +'&name='+encodeURIComponent($('name').value)
+    +'&tag='+encodeURIComponent($('tag').value.toLowerCase());
+  api(q).then(function(list){
+    if(mine!==request)return;
+    show(list.filter(function(s){return s.hls||/mp3|aac/i.test(s.codec)}));
+  }).catch(function(e){
+    if(mine===request)$('msg').textContent='Could not load stations ('+e.message+'). Check Wi-Fi and tap Search.';
+  });
+}
+
+function start(){
+  $('status').textContent='Connecting…';
+  var p=audio.play();
+  if(p)p.catch(function(){$('status').textContent='Could not play. Try another station.';$('toggle').textContent='Play'});
+}
+function play(s){
+  current=s;
+  $('now').textContent=s.name.trim();
+  audio.src=s.url_resolved||s.url;
+  start();
+  api('url/'+s.stationuuid).catch(function(){});
+}
+$('toggle').onclick=function(){
+  if(!current)return;
+  if(audio.paused){audio.src=current.url_resolved||current.url;start()}
+  else audio.pause();
+};
+audio.onplaying=function(){$('status').textContent='Playing';$('toggle').textContent='Stop'};
+audio.onpause=function(){$('status').textContent='Stopped';$('toggle').textContent='Play'};
+audio.onwaiting=function(){$('status').textContent='Buffering…'};
+audio.onerror=function(){$('status').textContent='This station is not working. Try another.';$('toggle').textContent='Play'};
+
+$('search').onclick=search;
+$('country').onchange=search;
+$('name').onkeydown=$('tag').onkeydown=function(e){if(e.key==='Enter'){this.blur();search()}};
+$('favs').onclick=function(){
+  if(showingFavs){search();return}
+  request++;showingFavs=true;this.className='on';show(favs);
+};
+
+api('countries').then(function(list){
+  list.sort(function(a,b){return a.name.localeCompare(b.name)}).forEach(function(c){
+    var o=el('option','',c.name);o.value=c.iso_3166_1;$('country').appendChild(o);
+  });
+}).catch(function(){});
+search();
+</script>
+</body>
+</html>
