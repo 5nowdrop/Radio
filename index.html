@@ -32,7 +32,7 @@ footer div{flex:1;min-width:0;margin-right:10px}
 </head>
 <body>
 <header>
-  <h1>World Radio</h1>
+  <h1>World Radio 2</h1>
   <select id="country" aria-label="Country"><option value="">All countries</option></select>
   <input id="name" type="search" placeholder="Station name" aria-label="Station name">
   <input id="tag" type="search" placeholder="Style, e.g. jazz, news, rock" aria-label="Style">
@@ -53,12 +53,22 @@ try{favs=JSON.parse(localStorage.getItem('favs'))||[]}catch(e){}
 
 function api(path,i){
   i=i||0;
-  return fetch(hosts[i]+path).then(function(r){
-    if(!r.ok)throw new Error(r.status);
-    return r.json();
-  }).catch(function(e){
-    if(i+1<hosts.length)return api(path,i+1);
-    throw e;
+  return new Promise(function(resolve,reject){
+    var x=new XMLHttpRequest();
+    function fail(why){
+      if(i+1<hosts.length)api(path,i+1).then(resolve,reject);
+      else reject(new Error(why));
+    }
+    x.open('GET',hosts[i]+path);
+    x.timeout=8000;
+    x.onload=function(){
+      var data;
+      try{data=JSON.parse(x.responseText)}catch(e){return fail('bad reply '+x.status)}
+      if(x.status===200)resolve(data);else fail('server error '+x.status);
+    };
+    x.onerror=function(){fail('connection refused or blocked')};
+    x.ontimeout=function(){fail('timed out')};
+    x.send();
   });
 }
 function isFav(s){return favs.some(function(f){return f.stationuuid===s.stationuuid})}
@@ -99,8 +109,8 @@ function search(){
   api(q).then(function(list){
     if(mine!==request)return;
     show(list.filter(function(s){return s.hls||/mp3|aac/i.test(s.codec)}));
-  }).catch(function(){
-    if(mine===request)$('msg').textContent='Could not load stations. Check Wi-Fi and tap Search.';
+  }).catch(function(e){
+    if(mine===request)$('msg').textContent='Could not load stations ('+e.message+'). Check Wi-Fi and tap Search.';
   });
 }
 
